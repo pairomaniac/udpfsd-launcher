@@ -2,6 +2,8 @@
 
 A small GUI for [udpfsd](https://github.com/pcm720/udpfsd), the UDPFS server that lets a PS2
 browse and load files from a folder on your PC over the network (`udpfs:/`).
+udpfsd itself is not included: get it from its
+[releases](https://github.com/pcm720/udpfsd/releases).
 
 Pick a folder, press **Start server**, open `udpfs:/` on the PS2. The status line shows this
 PC's address and which PS2 has connected. Everything else is under **Advanced**, and the
@@ -11,14 +13,13 @@ Runs on Linux and Windows (Qt 6 / PySide6; native look on KDE Plasma, Wayland-re
 
 ## Windows
 
-Download `udpfsd-launcher-windows-x64.zip` from
-[Releases](../../releases), extract it anywhere and run `udpfsd-launcher.exe`.
-`udpfsd.exe` is included. Allow it on *Private networks* when Windows asks.
+Download `udpfsd-launcher.exe` from [Releases](../../releases) and put it in the same
+folder as `udpfsd.exe` (or put `udpfsd.exe` on `PATH`). Allow `udpfsd.exe` on
+*Private networks* when Windows asks.
 
 ## Linux
 
-Needs Python 3 and PySide6 (Fedora: `sudo dnf install python3-pyside6`), plus `udpfsd`
-from its [releases](https://github.com/pcm720/udpfsd/releases).
+Needs Python 3 and PySide6 (Fedora: `sudo dnf install python3-pyside6`), plus `udpfsd`.
 
 ```bash
 install -Dm755 udpfsd ~/.local/bin/udpfsd
@@ -31,11 +32,9 @@ The launcher finds `udpfsd` on `PATH`, next to itself, or in `~/.local/bin`.
 
 ## Building
 
-CI (`.github/workflows/build.yml`) smoke-tests the launcher on Linux and builds the Windows
-package with PyInstaller on every push. Pushing a `v*` tag publishes a release.
-The bundled udpfsd version is set by `UDPFSD_VERSION` in the workflow.
+CI (`.github/workflows/build.yml`) smoke-tests the launcher on Linux and builds
+`udpfsd-launcher.exe` with PyInstaller on every push. Pushing a `v*` tag publishes it as a release.
 
 ## License
 
-MIT, see `LICENSE`. The Windows package bundles udpfsd, which is © Ivan V (pcm720) under the
-BSD 2-Clause license (`LICENSE-udpfsd.txt`).
+MIT, see `LICENSE`.

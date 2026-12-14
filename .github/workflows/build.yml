@@ -10,10 +10,6 @@ on:
 permissions:
   contents: write
 
-env:
-  # udpfsd release bundled into the Windows package
-  UDPFSD_VERSION: v0.1.7
-
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -63,31 +59,10 @@ jobs:
           pyinstaller --noconfirm --onefile --windowed
           --name udpfsd-launcher udpfsd-launcher.py
 
-      - name: Fetch udpfsd
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $zip = "udpfsd-windows-amd64-$env:UDPFSD_VERSION.zip"
-          gh release download $env:UDPFSD_VERSION -R pcm720/udpfsd -p $zip
-          Expand-Archive $zip -DestinationPath udpfsd
-          gh api "repos/pcm720/udpfsd/contents/LICENSE?ref=$env:UDPFSD_VERSION" `
-            -H "Accept: application/vnd.github.raw" > udpfsd/LICENSE-udpfsd.txt
-
-      - name: Package
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory pkg | Out-Null
-          Copy-Item dist/udpfsd-launcher.exe pkg/
-          Copy-Item udpfsd/udpfsd.exe pkg/
-          Copy-Item udpfsd/LICENSE-udpfsd.txt pkg/
-          Copy-Item README.md, LICENSE pkg/
-          Compress-Archive -Path pkg/* -DestinationPath udpfsd-launcher-windows-x64.zip
-
       - uses: actions/upload-artifact@v4
         with:
           name: udpfsd-launcher-windows-x64
-          path: udpfsd-launcher-windows-x64.zip
+          path: dist/udpfsd-launcher.exe
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -95,5 +70,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${{ github.ref_name }}" udpfsd-launcher-windows-x64.zip `
+          gh release create "${{ github.ref_name }}" dist/udpfsd-launcher.exe `
             --title "${{ github.ref_name }}" --generate-notes
