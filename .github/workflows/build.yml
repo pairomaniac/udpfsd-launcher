@@ -83,6 +83,28 @@ jobs:
         with:
           python-version: "3.12.10"
 
+      # A tag build takes the version from the tag, anything else the short
+      # SHA, so a downloaded artifact says which commit built it. The window
+      # title and the zip names read this one line.
+      - name: Stamp the version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${GITHUB_SHA::7}"
+          fi
+          python - "$version" <<'EOF'
+          import pathlib, re, sys
+          src = pathlib.Path('udpfsd-launcher.py')
+          text, n = re.subn(r'^VERSION = ".*"$', 'VERSION = "%s"' % sys.argv[1],
+                            src.read_text(encoding='utf-8'), count=1, flags=re.M)
+          if n != 1:
+              raise SystemExit('no VERSION line in udpfsd-launcher.py')
+          src.write_text(text, encoding='utf-8', newline='\n')
+          EOF
+          grep '^VERSION = ' udpfsd-launcher.py
+
       - name: Bundle
         shell: bash
         run: |
@@ -161,14 +183,40 @@ jobs:
           cd dist/udpfsd-launcher && sha256sum udpfsd-launcher.exe
           echo "VirusTotal: https://www.virustotal.com/gui/file/$(sha256sum udpfsd-launcher.exe | cut -c1-64)"
 
+      # Linux users run the script, so ship it too, with the desktop file.
+      # Strip CR or the shebang breaks when it is run directly.
+      - name: Stage the script
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import pathlib, re, shutil
+          text = pathlib.Path('udpfsd-launcher.py').read_bytes().replace(b'\r\n', b'\n')
+          version = re.search(rb'^VERSION = "(.*)"$', text, re.M).group(1).decode()
+          pathlib.Path('dist/udpfsd-launcher-%s.py' % version).write_bytes(text)
+          shutil.copy('packaging/udpfsd-launcher.desktop', 'dist/udpfsd-launcher.desktop')
+          print('staged udpfsd-launcher-%s.py and udpfsd-launcher.desktop' % version)
+          EOF
+          if grep -q $'\r' dist/udpfsd-launcher-*.py; then
+            echo 'a CR survived - ./udpfsd-launcher.py would not run on Linux'
+            exit 1
+          fi
+          ls -l dist/
+
+      - name: Name the artifact
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "artifact=udpfsd-launcher-$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "artifact=udpfsd-launcher-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+
+      # Two zips: -win with the exe and _internal/ at its top, -python with
+      # the script and the desktop file (tools/package.py).
       - name: Zip
         if: github.ref_type != 'tag'
         shell: bash
-        run: |
-          name="udpfsd-launcher-${GITHUB_SHA::7}"
-          echo "artifact=$name" >> "$GITHUB_ENV"
-          cd dist/udpfsd-launcher
-          python -m zipfile -c "../$name-win.zip" udpfsd-launcher.exe _internal
+        run: python tools/package.py dist "$artifact"
 
       - uses: actions/upload-artifact@v7
         if: github.ref_type != 'tag'
@@ -193,6 +241,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: signing
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v8
         with:
           name: unsigned
@@ -241,9 +291,7 @@ jobs:
           echo "VirusTotal: https://www.virustotal.com/gui/file/$(sha256sum udpfsd-launcher.exe | cut -c1-64)"
 
       - name: Zip
-        run: |
-          cd dist/udpfsd-launcher
-          python3 -m zipfile -c "../udpfsd-launcher-$GITHUB_REF_NAME-win.zip" udpfsd-launcher.exe _internal
+        run: python3 tools/package.py dist "udpfsd-launcher-$GITHUB_REF_NAME"
 
       - uses: actions/upload-artifact@v7
         with:

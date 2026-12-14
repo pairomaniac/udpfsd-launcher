@@ -19,12 +19,13 @@ Windows asks.
 
 ## Linux
 
-Needs Python 3 and PySide6 (Fedora: `sudo dnf install python3-pyside6`).
+Needs Python 3 and PySide6 (Fedora: `sudo dnf install python3-pyside6`). Download
+`udpfsd-launcher-*-python.zip` from [Releases](../../releases) and unzip it next to `udpfsd`.
 
 ```bash
 install -Dm755 udpfsd ~/.local/bin/udpfsd
-install -Dm755 udpfsd-launcher.py ~/.local/bin/udpfsd-launcher
-install -Dm644 packaging/udpfsd-launcher.desktop ~/.local/share/applications/udpfsd-launcher.desktop
+install -Dm755 udpfsd-launcher-*.py ~/.local/bin/udpfsd-launcher
+install -Dm644 udpfsd-launcher.desktop ~/.local/share/applications/udpfsd-launcher.desktop
 update-desktop-database ~/.local/share/applications
 ```
 
@@ -33,8 +34,8 @@ The launcher looks for `udpfsd` on `PATH`, next to itself, then in `~/.local/bin
 ## Building
 
 CI bundles the script with Python and PySide6 in `_internal/`, next to a small exe from
-`launcher/` that starts it. No PyInstaller. A `v*` tag signs the exe and publishes the zip as a
-release.
+`launcher/` that starts it. No PyInstaller. A `v*` tag signs the exe and publishes
+`-win.zip` and `-python.zip` as a release.
 
 ## License
 

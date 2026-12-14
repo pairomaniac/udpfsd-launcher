@@ -31,6 +31,9 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+# Stamped by the build from the tag; see .github/workflows/build.yml.
+VERSION = "dev"
+
 # Binary to run. Bare name is resolved via PATH, then ~/.local/bin.
 UDPFSD_CMD = "udpfsd"
 
@@ -142,7 +145,7 @@ class Launcher(QWidget):
         self.kill_timer = QTimer(self, singleShot=True, interval=STOP_GRACE_MS)
         self.kill_timer.timeout.connect(self._force_kill)
 
-        self.setWindowTitle("PS2 udpfs server")
+        self.setWindowTitle(f"PS2 udpfs server {VERSION}")
         self.setMinimumSize(600, 560)
         self._build_ui()
         self._load_settings()
