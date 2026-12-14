@@ -150,6 +150,11 @@ jobs:
             || { cat stderr.txt; echo 'the traceback did not come through'; exit 1; }
           echo 'the launcher returns failures and passes their tracebacks on'
 
+      # The tests above leave .pyc files behind; they stay out of the zip.
+      - name: Clean
+        shell: bash
+        run: find dist/udpfsd-launcher -name __pycache__ -prune -exec rm -rf {} +
+
       - name: Checksum
         shell: bash
         run: |
