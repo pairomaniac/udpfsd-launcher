@@ -1,0 +1,99 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  # udpfsd release bundled into the Windows package
+  UDPFSD_VERSION: v0.1.7
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libxkbcommon0 libgl1
+          python -m pip install --upgrade pip PySide6
+      - name: Smoke test (offscreen)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python - <<'EOF'
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location("launcher", "udpfsd-launcher.py")
+          m = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(m)
+          from PySide6.QtWidgets import QApplication
+          app = QApplication(sys.argv)
+          w = m.Launcher()
+          w.fsroot.setText(".")
+          args, err = w._build_args()
+          assert err is None and args[0] == "-fsroot", (args, err)
+          w.force_quit = True
+          w.close()
+          print("ok", args)
+          EOF
+
+  windows:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build tools
+        run: python -m pip install --upgrade pip PySide6 pyinstaller
+
+      - name: Build exe
+        run: >
+          pyinstaller --noconfirm --onefile --windowed
+          --name udpfsd-launcher udpfsd-launcher.py
+
+      - name: Fetch udpfsd
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "udpfsd-windows-amd64-$env:UDPFSD_VERSION.zip"
+          gh release download $env:UDPFSD_VERSION -R pcm720/udpfsd -p $zip
+          Expand-Archive $zip -DestinationPath udpfsd
+          gh api "repos/pcm720/udpfsd/contents/LICENSE?ref=$env:UDPFSD_VERSION" `
+            -H "Accept: application/vnd.github.raw" > udpfsd/LICENSE-udpfsd.txt
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pkg | Out-Null
+          Copy-Item dist/udpfsd-launcher.exe pkg/
+          Copy-Item udpfsd/udpfsd.exe pkg/
+          Copy-Item udpfsd/LICENSE-udpfsd.txt pkg/
+          Copy-Item README.md, LICENSE pkg/
+          Compress-Archive -Path pkg/* -DestinationPath udpfsd-launcher-windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: udpfsd-launcher-windows-x64
+          path: udpfsd-launcher-windows-x64.zip
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" udpfsd-launcher-windows-x64.zip `
+            --title "${{ github.ref_name }}" --generate-notes

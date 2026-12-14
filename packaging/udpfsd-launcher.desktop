@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=PS2 udpfs server
+GenericName=PS2 network file server
+Comment=Serve a folder to the PS2 over udpfs
+Exec=udpfsd-launcher
+Icon=network-server
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=PS2;PlayStation;udpfs;udpfsd;
+StartupWMClass=udpfsd-launcher
