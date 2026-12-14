@@ -7,21 +7,24 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only by default; the release job takes write for the upload.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0      # the launcher check compares commit dates
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libxkbcommon0 libgl1
+          sudo apt-get install -y libegl1 libxkbcommon0 libgl1 osslsigncode
           python -m pip install --upgrade pip PySide6
       - name: Smoke test (offscreen)
         env:
@@ -43,32 +46,224 @@ jobs:
           print("ok", args)
           EOF
 
+      # The committed exe has to be signed, and committed no earlier than the
+      # files it is built from, or a change to launcher/ never reaches a release.
+      - name: Committed launcher
+        run: |
+          if [ ! -f launcher/udpfsd-launcher.exe ]; then
+            echo 'none committed: builds use a fresh one'
+            exit 0
+          fi
+          out=$(osslsigncode verify -in launcher/udpfsd-launcher.exe 2>&1) || true
+          echo "$out" | grep -q 'Signature verification: ok' \
+            || { echo "$out"; echo '::error::launcher/udpfsd-launcher.exe is not validly signed'; exit 1; }
+          exe=$(git log -1 --format=%ct -- launcher/udpfsd-launcher.exe)
+          src=$(git log -1 --format=%ct -- launcher/launcher.c launcher/launcher.rc launcher/build.bat)
+          [ "$exe" -ge "$src" ] \
+            || { echo '::error::launcher/udpfsd-launcher.exe is older than its source: delete it and commit the one the next tag signs'; exit 1; }
+          echo 'signed, and newer than its source'
+
+  # Python as python.org ships it and the parts of PySide6 the launcher uses,
+  # unpacked into _internal with the script, and a small exe beside it. No
+  # PyInstaller: its bootloader and packed archive are what scanners flag.
+  #
+  # A push build is an unsigned artifact. A tag build hands its unzipped
+  # build to the sign job, and only the release job after it reaches the
+  # release page.
   windows:
     needs: check
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Pinned, so each release ships the same signed files. 3.12.10 is the
+      # last 3.12 with Windows binaries.
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Install build tools
-        run: python -m pip install --upgrade pip PySide6 pyinstaller
+          python-version: "3.12.10"
 
-      - name: Build exe
-        run: >
-          pyinstaller --noconfirm --onefile --windowed
-          --name udpfsd-launcher udpfsd-launcher.py
+      - name: Bundle
+        shell: bash
+        run: |
+          python -m pip install -q PySide6-Essentials==6.12.1 shiboken6==6.12.1
+          python tools/bundle.py dist/udpfsd-launcher
+
+      # Compiled on every build so the source keeps building, but what ships
+      # is the signed copy committed as launcher/udpfsd-launcher.exe: the same
+      # bytes every release, so the reputation it earns carries over. With
+      # none committed, the fresh one goes in and a tag signs it.
+      - name: Launcher
+        shell: cmd
+        run: |
+          if not exist build mkdir build
+          call launcher\build.bat "%GITHUB_WORKSPACE%\build\udpfsd-launcher.exe"
+
+      - name: Launcher into the bundle
+        shell: bash
+        run: |
+          if [ -f launcher/udpfsd-launcher.exe ]; then
+            cp launcher/udpfsd-launcher.exe dist/udpfsd-launcher/
+            echo 'the committed launcher'
+          else
+            cp build/udpfsd-launcher.exe dist/udpfsd-launcher/
+            echo 'a fresh launcher, unsigned'
+          fi
+
+      # The bundled Python builds the window with the real Windows platform
+      # plugin. The exe runs the script until the timeout kills it; an exit
+      # before that is a crash. Then a script that raises: the exe has to
+      # return the failure and pass the traceback on. Signatures are printed,
+      # not checked.
+      - name: The exe starts
+        shell: bash
+        run: |
+          cd dist/udpfsd-launcher
+          timeout 60 _internal/python.exe - <<'EOF'
+          import importlib.util, sys
+          spec = importlib.util.spec_from_file_location("launcher", "_internal/udpfsd-launcher.py")
+          m = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(m)
+          from PySide6.QtWidgets import QApplication
+          app = QApplication(sys.argv)
+          w = m.Launcher()
+          print("platform:", app.platformName(), "| style:", app.style().name())
+          assert app.platformName() == "windows"
+          w.force_quit = True
+          w.close()
+          EOF
+          set +e
+          timeout 15 ./udpfsd-launcher.exe 2> stderr.txt
+          code=$?
+          set -e
+          taskkill //F //IM pythonw.exe >/dev/null 2>&1 || true
+          [ $code -eq 124 ] || { cat stderr.txt; echo "the launcher exited with $code"; exit 1; }
+          rm stderr.txt
+          echo 'the launcher was still running after 15 s'
+          powershell -NoProfile -Command "Get-AuthenticodeSignature _internal\python*.dll, _internal\pythonw.exe, _internal\Lib\site-packages\PySide6\Qt6Core.dll | Format-Table Status, @{n='Signer';e={\$_.SignerCertificate.Subject}}, Path -AutoSize -Wrap"
+          rm -rf ../../crash && cp -r . ../../crash && cd ../../crash
+          echo "raise RuntimeError('launcher test')" > _internal/udpfsd-launcher.py
+          if timeout 60 ./udpfsd-launcher.exe 2> stderr.txt; then
+            echo 'a script that raised exited 0'; exit 1
+          fi
+          grep -q "RuntimeError: launcher test" stderr.txt \
+            || { cat stderr.txt; echo 'the traceback did not come through'; exit 1; }
+          echo 'the launcher returns failures and passes their tracebacks on'
+
+      - name: Checksum
+        shell: bash
+        run: |
+          cd dist/udpfsd-launcher && sha256sum udpfsd-launcher.exe
+          echo "VirusTotal: https://www.virustotal.com/gui/file/$(sha256sum udpfsd-launcher.exe | cut -c1-64)"
+
+      - name: Zip
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: |
+          name="udpfsd-launcher-${GITHUB_SHA::7}"
+          echo "artifact=$name" >> "$GITHUB_ENV"
+          cd dist/udpfsd-launcher
+          python -m zipfile -c "../$name-win.zip" udpfsd-launcher.exe _internal
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: ${{ env.artifact }}
+          path: dist/*.zip
+
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: unsigned
+          path: dist/
+          retention-days: 1
+
+  # Signs the tag's exe with the Certum cloud certificate through ssign; a
+  # launcher committed signed ships as it is. CERTUM_EMAIL and CERTUM_OTP
+  # (the whole otpauth:// URI from the SimplySign QR code) are secrets of the
+  # `signing` environment, which only v* tags can use.
+  sign:
+    needs: windows
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    environment: signing
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned
+          path: dist
+
+      # Signing the committed launcher again would change its bytes.
+      - name: Signed already?
+        id: signed
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq osslsigncode
+          if osslsigncode extract-signature -in dist/udpfsd-launcher/udpfsd-launcher.exe -out /tmp/signature >/dev/null 2>&1; then
+            echo 'the launcher is the committed, signed one'
+            echo 'yes=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      # Built from a pinned commit with its own lockfile: this binary is
+      # handed the signing credentials.
+      - name: ssign, pinned
+        if: steps.signed.outputs.yes != 'true'
+        run: |
+          cargo install --locked --git https://github.com/Le-Syl21/ssign \
+            --rev 2cc2b1a6f5b5abe4695b184cb806621b3b355ad2 ssign
+          ssign --version
+
+      - name: Sign
+        if: steps.signed.outputs.yes != 'true'
+        env:
+          CERTUM_EMAIL: ${{ secrets.CERTUM_EMAIL }}
+          CERTUM_OTP: ${{ secrets.CERTUM_OTP }}
+        run: |
+          ssign -n "udpfsd-launcher" -u "https://github.com/$GITHUB_REPOSITORY" \
+            dist/udpfsd-launcher/udpfsd-launcher.exe
+
+      # ssign does not verify its own output.
+      - name: Verify
+        run: |
+          out=$(osslsigncode verify -in dist/udpfsd-launcher/udpfsd-launcher.exe 2>&1) || true
+          echo "$out"
+          if echo "$out" | grep -q MISMATCH; then echo '::error::the Authenticode digest does not match'; exit 1; fi
+          if echo "$out" | grep -q 'Timestamp is not available'; then echo '::error::the signature has no timestamp'; exit 1; fi
+          echo "$out" | grep -q 'Signature verification: ok' || { echo '::error::the signature did not verify'; exit 1; }
+
+      - name: Checksum
+        run: |
+          cd dist/udpfsd-launcher && sha256sum udpfsd-launcher.exe
+          echo "VirusTotal: https://www.virustotal.com/gui/file/$(sha256sum udpfsd-launcher.exe | cut -c1-64)"
+
+      - name: Zip
+        run: |
+          cd dist/udpfsd-launcher
+          python3 -m zipfile -c "../udpfsd-launcher-$GITHUB_REF_NAME-win.zip" udpfsd-launcher.exe _internal
 
       - uses: actions/upload-artifact@v4
         with:
-          name: udpfsd-launcher-windows-x64
-          path: dist/udpfsd-launcher.exe
+          name: udpfsd-launcher-${{ github.ref_name }}
+          path: dist/*.zip
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+  # The only job with write access, and it holds no signing secrets.
+  release:
+    needs: sign
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: udpfsd-launcher-${{ github.ref_name }}
+          path: dist
+
+      - name: Attach to the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/udpfsd-launcher.exe `
-            --title "${{ github.ref_name }}" --generate-notes
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" \
+                 --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" dist/*.zip --clobber

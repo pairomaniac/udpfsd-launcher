@@ -40,10 +40,11 @@ DEFAULT_METRICS_PERIOD = "10s"
 STOP_GRACE_MS = 5000
 LOG_MAX_LINES = 5000
 IS_WINDOWS = sys.platform == "win32"
-# Folder the launcher lives in. For a PyInstaller build __file__ points into a temp
-# extraction folder, so use the .exe's own folder instead.
-SCRIPT_DIR = (Path(sys.executable).parent if getattr(sys, "frozen", False)
-              else Path(__file__).resolve().parent)
+# Folder the launcher lives in. In the Windows build the script is in _internal,
+# and udpfsd.exe goes beside udpfsd-launcher.exe one level up.
+SCRIPT_DIR = Path(__file__).resolve().parent
+if SCRIPT_DIR.name == "_internal":
+    SCRIPT_DIR = SCRIPT_DIR.parent
 PEER_RE = re.compile(r"\[(\d+\.\d+\.\d+\.\d+):\d+\]")
 
 HELP_HTML = f"""

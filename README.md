@@ -13,8 +13,9 @@ under **Advanced** and explained in the **Help** tab. Linux and Windows.
 
 ## Windows
 
-Download `udpfsd-launcher.exe` from [Releases](../../releases) and put it next to
-`udpfsd.exe`. Allow `udpfsd.exe` on *Private networks* when Windows asks.
+Download `udpfsd-launcher-*-win.zip` from [Releases](../../releases), unzip it and put
+`udpfsd.exe` next to `udpfsd-launcher.exe`. Allow `udpfsd.exe` on *Private networks* when
+Windows asks.
 
 ## Linux
 
@@ -31,7 +32,9 @@ The launcher looks for `udpfsd` on `PATH`, next to itself, then in `~/.local/bin
 
 ## Building
 
-CI builds `udpfsd-launcher.exe` with PyInstaller on every push. A `v*` tag publishes it as a release.
+CI bundles the script with Python and PySide6 in `_internal/`, next to a small exe from
+`launcher/` that starts it. No PyInstaller. A `v*` tag signs the exe and publishes the zip as a
+release.
 
 ## License
 
